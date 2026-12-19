@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Rocket,
   LayoutDashboard,
   Kanban,
   MessageSquareText,
@@ -197,9 +196,11 @@ export function App() {
       {/* Sidebar */}
       <aside className="sidebar">
         <div className="brand">
-          <div className="brand-icon">
-            <Rocket size={18} />
-          </div>
+          <img
+            src="/logo1.jpeg"
+            alt="Cornerstone Tech Advisory LLC"
+            className="brand-logo"
+          />
           <div>
             <div className="brand-title">Cornerstone Tech Advisory</div>
             <div className="brand-sub">Project Onboarding Tracker</div>
