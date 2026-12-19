@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Check,
@@ -63,6 +63,14 @@ export const ProjectDetailModal: React.FC<ProjectDetailModalProps> = ({
   const [showLogForm, setShowLogForm] = useState(true);
   const [typeFilter, setTypeFilter] = useState<InteractionType | 'all'>('all');
   const [isEditing, setIsEditing] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   // Interaction form state
   const [intType, setIntType] = useState<InteractionType>('call');

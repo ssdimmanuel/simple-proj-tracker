@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Plus } from 'lucide-react';
 import {
   ONBOARDING_STAGES,
@@ -29,6 +29,14 @@ export const NewProjectModal: React.FC<NewProjectModalProps> = ({
   const [targetAcceptanceDate, setTargetAcceptanceDate] = useState('');
   const [summary, setSummary] = useState('');
   const [initialNote, setInitialNote] = useState('');
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
