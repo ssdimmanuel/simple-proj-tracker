@@ -30,11 +30,14 @@ import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { NewProjectModal } from './components/NewProjectModal';
 
 type ActiveTab = 'dashboard' | 'pipeline' | 'interactions';
+type DbStatus = 'connecting' | 'connected' | 'error';
 
 export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [dbStatus, setDbStatus] = useState<DbStatus>('connecting');
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [pipelineStageFilter, setPipelineStageFilter] = useState<
@@ -48,11 +51,15 @@ export function App() {
   const loadFromSupabase = useCallback(async (isInitial = false) => {
     if (isInitial) setLoading(true);
     else setSyncing(true);
+    setDbStatus('connecting');
     setError(null);
     try {
       const data = await fetchProjects();
       setProjects(data);
+      setDbStatus('connected');
+      setLastSyncedAt(new Date());
     } catch (err) {
+      setDbStatus('error');
       setError(
         err instanceof Error
           ? err.message
@@ -314,12 +321,23 @@ export function App() {
               gap: 6,
               padding: '4px 10px 8px',
               fontSize: 11.5,
-              color: '#059669',
+              color:
+                dbStatus === 'connected'
+                  ? '#059669'
+                  : dbStatus === 'error'
+                  ? '#dc2626'
+                  : '#d97706',
               fontWeight: 600,
             }}
           >
             <Database size={13} />
-            <span>Supabase Connected</span>
+            <span>
+              {dbStatus === 'connected'
+                ? 'Live DB Connected'
+                : dbStatus === 'error'
+                ? 'DB Disconnected'
+                : 'Connecting to DB...'}
+            </span>
           </div>
           <button
             className="btn btn-ghost btn-sm"
@@ -347,12 +365,33 @@ export function App() {
             <h1 className="topbar-title">{headerMeta[activeTab].title}</h1>
             <p className="topbar-sub">{headerMeta[activeTab].subtitle}</p>
           </div>
-          <button
-            className="btn btn-primary"
-            onClick={() => setShowNewModal(true)}
-          >
-            <Plus size={15} /> New Project
-          </button>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className={`db-status-pill ${dbStatus}`}
+              onClick={() => loadFromSupabase(false)}
+              title={
+                lastSyncedAt
+                  ? `Connected to live Supabase DB · Last synced ${lastSyncedAt.toLocaleTimeString('en-IN')} (click to refresh)`
+                  : 'Click to check live Supabase DB connection'
+              }
+            >
+              <span className="db-status-dot" />
+              <span>
+                {dbStatus === 'connected'
+                  ? 'Live DB · Supabase'
+                  : dbStatus === 'error'
+                  ? 'DB Disconnected · Retry'
+                  : 'Connecting to DB...'}
+              </span>
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={() => setShowNewModal(true)}
+            >
+              <Plus size={15} /> New Project
+            </button>
+          </div>
         </header>
 
         <main className="content">
