@@ -1,44 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Kanban,
   MessageSquareText,
   Plus,
   Download,
-  RotateCcw,
+  RefreshCw,
+  Database,
+  AlertCircle,
 } from 'lucide-react';
 import {
   CustomerInteraction,
   OnboardingStage,
   Project,
 } from './types';
-import { SEED_PROJECTS } from './data/seed';
+import {
+  addInteractionInDb,
+  createProjectInDb,
+  deleteInteractionInDb,
+  deleteProjectInDb,
+  fetchProjects,
+  updateProjectDetailsInDb,
+  updateProjectStageInDb,
+} from './lib/projectsApi';
 import { DashboardView } from './components/DashboardView';
 import { PipelineView } from './components/PipelineView';
 import { InteractionsView } from './components/InteractionsView';
 import { ProjectDetailModal } from './components/ProjectDetailModal';
 import { NewProjectModal } from './components/NewProjectModal';
 
-const DATA_VERSION = 4;
-const STORAGE_KEY = `onboardflow_projects_in_v${DATA_VERSION}`;
-
 type ActiveTab = 'dashboard' | 'pipeline' | 'interactions';
 
-function loadProjects(): Project[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SEED_PROJECTS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    return SEED_PROJECTS;
-  } catch {
-    return SEED_PROJECTS;
-  }
-}
-
 export function App() {
-  const [dataVersion, setDataVersion] = useState<number>(DATA_VERSION);
-  const [projects, setProjects] = useState<Project[]>(loadProjects);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [syncing, setSyncing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [pipelineStageFilter, setPipelineStageFilter] = useState<
     OnboardingStage | 'all'
@@ -48,20 +45,28 @@ export function App() {
   );
   const [showNewModal, setShowNewModal] = useState(false);
 
-  // Sync automatically if seed data version changes during Vite HMR
-  useEffect(() => {
-    if (dataVersion !== DATA_VERSION) {
-      const fresh = loadProjects();
-      setProjects(fresh);
-      setDataVersion(DATA_VERSION);
-      return;
-    }
+  const loadFromSupabase = useCallback(async (isInitial = false) => {
+    if (isInitial) setLoading(true);
+    else setSyncing(true);
+    setError(null);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
-    } catch {
-      // ignore storage quota errors
+      const data = await fetchProjects();
+      setProjects(data);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to load projects from Supabase.'
+      );
+    } finally {
+      setLoading(false);
+      setSyncing(false);
     }
-  }, [projects, dataVersion]);
+  }, []);
+
+  useEffect(() => {
+    loadFromSupabase(true);
+  }, [loadFromSupabase]);
 
   const selectedProject =
     projects.find((p) => p.id === selectedProjectId) || null;
@@ -75,50 +80,85 @@ export function App() {
     0
   );
 
-  const handleCreateProject = (project: Project) => {
-    setProjects((prev) => [project, ...prev]);
-    setSelectedProjectId(project.id);
+  const handleCreateProject = async (project: Project) => {
+    setError(null);
+    try {
+      const created = await createProjectInDb(project);
+      setProjects((prev) => [created, ...prev]);
+      setSelectedProjectId(created.id);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to create project.'
+      );
+    }
   };
 
-  const handleChangeStage = (projectId: string, newStage: OnboardingStage) => {
-    const now = new Date().toISOString();
-    setProjects((prev) =>
-      prev.map((p) => {
-        if (p.id !== projectId) return p;
-        const stageHistory = {
-          ...p.stageHistory,
-          [newStage]: p.stageHistory[newStage] || now,
-        };
-        return {
-          ...p,
-          stage: newStage,
-          stageHistory,
-          acceptedAt:
-            newStage === 'customer_acceptance'
-              ? p.acceptedAt || now
-              : undefined,
-        };
-      })
-    );
-  };
-
-  const handleAddInteraction = (
+  const handleChangeStage = async (
     projectId: string,
-    interaction: CustomerInteraction
+    newStage: OnboardingStage
   ) => {
+    const existing = projects.find((p) => p.id === projectId);
+    if (!existing) return;
+
+    const now = new Date().toISOString();
+    const optimisticAcceptedAt =
+      newStage === 'customer_acceptance'
+        ? existing.acceptedAt || now
+        : undefined;
+
+    // Optimistic UI update
     setProjects((prev) =>
       prev.map((p) =>
         p.id === projectId
-          ? { ...p, interactions: [interaction, ...p.interactions] }
+          ? {
+              ...p,
+              stage: newStage,
+              acceptedAt: optimisticAcceptedAt,
+              stageHistory: {
+                ...p.stageHistory,
+                [newStage]: p.stageHistory[newStage] || now,
+              },
+            }
           : p
       )
     );
+
+    try {
+      await updateProjectStageInDb(projectId, newStage, existing.acceptedAt);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update project stage.'
+      );
+      loadFromSupabase(false);
+    }
   };
 
-  const handleDeleteInteraction = (
+  const handleAddInteraction = async (
+    projectId: string,
+    interaction: CustomerInteraction
+  ) => {
+    setError(null);
+    try {
+      const saved = await addInteractionInDb(projectId, interaction);
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? { ...p, interactions: [saved, ...p.interactions] }
+            : p
+        )
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to save interaction.'
+      );
+    }
+  };
+
+  const handleDeleteInteraction = async (
     projectId: string,
     interactionId: string
   ) => {
+    setError(null);
     setProjects((prev) =>
       prev.map((p) =>
         p.id === projectId
@@ -131,17 +171,45 @@ export function App() {
           : p
       )
     );
+
+    try {
+      await deleteInteractionInDb(interactionId);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to delete interaction.'
+      );
+      loadFromSupabase(false);
+    }
   };
 
-  const handleUpdateProject = (updated: Project) => {
+  const handleUpdateProject = async (updated: Project) => {
+    setError(null);
     setProjects((prev) =>
       prev.map((p) => (p.id === updated.id ? updated : p))
     );
+    try {
+      await updateProjectDetailsInDb(updated);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update project details.'
+      );
+      loadFromSupabase(false);
+    }
   };
 
-  const handleDeleteProject = (projectId: string) => {
+  const handleDeleteProject = async (projectId: string) => {
+    setError(null);
     setProjects((prev) => prev.filter((p) => p.id !== projectId));
     if (selectedProjectId === projectId) setSelectedProjectId(null);
+
+    try {
+      await deleteProjectInDb(projectId);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to delete project.'
+      );
+      loadFromSupabase(false);
+    }
   };
 
   const handleJumpToStage = (stage: OnboardingStage) => {
@@ -161,17 +229,6 @@ export function App() {
       .slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
-
-  const handleResetDemo = () => {
-    if (
-      window.confirm(
-        'Reset all projects and interaction logs back to the sample startup data?'
-      )
-    ) {
-      setProjects(SEED_PROJECTS);
-      setSelectedProjectId(null);
-    }
   };
 
   const headerMeta: Record<ActiveTab, { title: string; subtitle: string }> = {
@@ -250,19 +307,35 @@ export function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 10px 8px',
+              fontSize: 11.5,
+              color: '#059669',
+              fontWeight: 600,
+            }}
+          >
+            <Database size={13} />
+            <span>Supabase Connected</span>
+          </div>
+          <button
+            className="btn btn-ghost btn-sm"
+            style={{ justifyContent: 'flex-start' }}
+            onClick={() => loadFromSupabase(false)}
+            disabled={syncing}
+          >
+            <RefreshCw size={14} />{' '}
+            {syncing ? 'Syncing...' : 'Refresh from Supabase'}
+          </button>
           <button
             className="btn btn-ghost btn-sm"
             style={{ justifyContent: 'flex-start' }}
             onClick={handleExportJson}
           >
             <Download size={14} /> Export Data (JSON)
-          </button>
-          <button
-            className="btn btn-ghost btn-sm"
-            style={{ justifyContent: 'flex-start' }}
-            onClick={handleResetDemo}
-          >
-            <RotateCcw size={14} /> Reset Demo Data
           </button>
         </div>
       </aside>
@@ -283,30 +356,68 @@ export function App() {
         </header>
 
         <main className="content">
-          {activeTab === 'dashboard' && (
-            <DashboardView
-              projects={projects}
-              onSelectProject={setSelectedProjectId}
-              onJumpToStage={handleJumpToStage}
-            />
+          {error && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '12px 16px',
+                marginBottom: 18,
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--danger-soft)',
+                color: '#b91c1c',
+                fontSize: 13,
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <AlertCircle size={16} /> {error}
+              </span>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => loadFromSupabase(false)}
+              >
+                Retry
+              </button>
+            </div>
           )}
 
-          {activeTab === 'pipeline' && (
-            <PipelineView
-              projects={projects}
-              initialStageFilter={pipelineStageFilter}
-              onSelectProject={setSelectedProjectId}
-              onChangeStage={handleChangeStage}
-              onOpenNewProject={() => setShowNewModal(true)}
-            />
-          )}
+          {loading ? (
+            <div className="card">
+              <div className="empty-state">
+                Loading projects from Supabase...
+              </div>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  projects={projects}
+                  onSelectProject={setSelectedProjectId}
+                  onJumpToStage={handleJumpToStage}
+                />
+              )}
 
-          {activeTab === 'interactions' && (
-            <InteractionsView
-              projects={projects}
-              onAddInteraction={handleAddInteraction}
-              onSelectProject={setSelectedProjectId}
-            />
+              {activeTab === 'pipeline' && (
+                <PipelineView
+                  projects={projects}
+                  initialStageFilter={pipelineStageFilter}
+                  onSelectProject={setSelectedProjectId}
+                  onChangeStage={handleChangeStage}
+                  onOpenNewProject={() => setShowNewModal(true)}
+                />
+              )}
+
+              {activeTab === 'interactions' && (
+                <InteractionsView
+                  projects={projects}
+                  onAddInteraction={handleAddInteraction}
+                  onSelectProject={setSelectedProjectId}
+                />
+              )}
+            </>
           )}
         </main>
       </div>
