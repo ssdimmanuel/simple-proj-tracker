@@ -23,6 +23,8 @@ import {
   updateProjectDetailsInDb,
   updateProjectStageInDb,
 } from './lib/projectsApi';
+import { isSupabaseConfigured } from './lib/supabase';
+import { SEED_PROJECTS } from './data/seed';
 import { DashboardView } from './components/DashboardView';
 import { PipelineView } from './components/PipelineView';
 import { InteractionsView } from './components/InteractionsView';
@@ -49,6 +51,16 @@ export function App() {
   const [showNewModal, setShowNewModal] = useState(false);
 
   const loadFromSupabase = useCallback(async (isInitial = false) => {
+    if (!isSupabaseConfigured) {
+      setProjects(SEED_PROJECTS);
+      setDbStatus('error');
+      setError(
+        'Live DB not configured: set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in your deployment environment variables. Running in local fallback mode.'
+      );
+      setLoading(false);
+      setSyncing(false);
+      return;
+    }
     if (isInitial) setLoading(true);
     else setSyncing(true);
     setDbStatus('connecting');
@@ -334,6 +346,8 @@ export function App() {
             <span>
               {dbStatus === 'connected'
                 ? 'Live DB Connected'
+                : !isSupabaseConfigured
+                ? 'Local Mode (No Live DB)'
                 : dbStatus === 'error'
                 ? 'DB Disconnected'
                 : 'Connecting to DB...'}
@@ -380,6 +394,8 @@ export function App() {
               <span>
                 {dbStatus === 'connected'
                   ? 'Live DB · Supabase'
+                  : !isSupabaseConfigured
+                  ? 'Local Mode · No Live DB'
                   : dbStatus === 'error'
                   ? 'DB Disconnected · Retry'
                   : 'Connecting to DB...'}

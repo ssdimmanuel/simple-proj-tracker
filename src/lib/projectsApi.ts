@@ -8,6 +8,15 @@ import {
   ProjectPriority,
 } from '../types';
 
+function requireSupabase() {
+  if (!supabase) {
+    throw new Error(
+      'Live DB not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY to your environment variables.'
+    );
+  }
+  return supabase;
+}
+
 interface DbStageHistoryRow {
   id: string;
   project_id: string;
@@ -97,7 +106,8 @@ function mapDbProject(row: DbProjectRow): Project {
 }
 
 export async function fetchProjects(): Promise<Project[]> {
-  const { data, error } = await supabase
+  const client = requireSupabase();
+  const { data, error } = await client
     .from('spt_projects')
     .select(
       `
@@ -116,7 +126,8 @@ export async function fetchProjects(): Promise<Project[]> {
 }
 
 export async function createProjectInDb(project: Project): Promise<Project> {
-  const { data: inserted, error } = await supabase
+  const client = requireSupabase();
+  const { data: inserted, error } = await client
     .from('spt_projects')
     .insert({
       name: project.name,
@@ -145,7 +156,7 @@ export async function createProjectInDb(project: Project): Promise<Project> {
   const historyStages = Array.from(
     new Set<OnboardingStage>(['customer_contact', project.stage])
   );
-  const { error: historyErr } = await supabase
+  const { error: historyErr } = await client
     .from('spt_project_stage_history')
     .upsert(
       historyStages.map((stage) => ({
@@ -178,11 +189,12 @@ export async function updateProjectStageInDb(
   newStage: OnboardingStage,
   existingAcceptedAt?: string
 ): Promise<{ acceptedAt?: string; reachedAt: string }> {
+  const client = requireSupabase();
   const now = new Date().toISOString();
   const acceptedAt =
     newStage === 'customer_acceptance' ? existingAcceptedAt || now : null;
 
-  const { error: projErr } = await supabase
+  const { error: projErr } = await client
     .from('spt_projects')
     .update({
       stage: newStage,
@@ -192,7 +204,7 @@ export async function updateProjectStageInDb(
 
   if (projErr) throw new Error(projErr.message);
 
-  const { error: histErr } = await supabase
+  const { error: histErr } = await client
     .from('spt_project_stage_history')
     .upsert(
       {
@@ -212,7 +224,8 @@ export async function updateProjectStageInDb(
 }
 
 export async function updateProjectDetailsInDb(project: Project): Promise<void> {
-  const { error } = await supabase
+  const client = requireSupabase();
+  const { error } = await client
     .from('spt_projects')
     .update({
       name: project.name,
@@ -232,7 +245,8 @@ export async function updateProjectDetailsInDb(project: Project): Promise<void> 
 }
 
 export async function deleteProjectInDb(projectId: string): Promise<void> {
-  const { error } = await supabase
+  const client = requireSupabase();
+  const { error } = await client
     .from('spt_projects')
     .delete()
     .eq('id', projectId);
@@ -244,7 +258,8 @@ export async function addInteractionInDb(
   projectId: string,
   interaction: CustomerInteraction
 ): Promise<CustomerInteraction> {
-  const { data, error } = await supabase
+  const client = requireSupabase();
+  const { data, error } = await client
     .from('spt_customer_interactions')
     .insert({
       project_id: projectId,
@@ -270,7 +285,8 @@ export async function addInteractionInDb(
 export async function deleteInteractionInDb(
   interactionId: string
 ): Promise<void> {
-  const { error } = await supabase
+  const client = requireSupabase();
+  const { error } = await client
     .from('spt_customer_interactions')
     .delete()
     .eq('id', interactionId);
